@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'br.com.contacerta.ia'
+    compileSdk 35
+    buildToolsVersion "34.0.0"
+    defaultConfig { applicationId 'br.com.contacerta.ia'; minSdk 26; targetSdk 34; versionCode 6; versionName 'V006' }
+    signingConfigs {
+        if (System.getenv('CC_KEYSTORE') && System.getenv('CC_KEY_PASSWORD')) {
+            personal { storeFile file(System.getenv('CC_KEYSTORE')); storePassword System.getenv('CC_KEY_PASSWORD'); keyAlias 'contacerta'; keyPassword System.getenv('CC_KEY_PASSWORD') }
+        }
+    }
+    buildTypes { debug { if (signingConfigs.findByName('personal') != null) signingConfig signingConfigs.personal } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
