@@ -1,0 +1,111 @@
+name: Compilar Conta Certa IA V006
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Localizar projeto V006
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, zipfile
+          from pathlib import Path
+          root = Path.cwd()
+          def valid(p):
+              g = p / 'app/build.gradle'
+              return (g.is_file() and (p/'settings.gradle').is_file()
+                      and re.search(r"versionName\s+['\"]V006['\"]", g.read_text()))
+          projects = [p.parent.parent for p in root.rglob('app/build.gradle')
+                      if valid(p.parent.parent)]
+          if not projects:
+              for z in sorted(root.rglob('*.zip')):
+                  if 'V006' not in z.name.upper():
+                      continue
+                  with zipfile.ZipFile(z) as f:
+                      dest = Path(os.environ['RUNNER_TEMP']) / 'ccia-v006'
+                      dest.mkdir(exist_ok=True)
+                      if any(Path(n).is_absolute() or '..' in Path(n).parts for n in f.namelist()):
+                          raise SystemExit('ZIP invalido')
+                      f.extractall(dest)
+                  projects = [p.parent.parent for p in dest.rglob('app/build.gradle')
+                              if valid(p.parent.parent)]
+                  if projects:
+                      break
+          if len(projects) != 1:
+              raise SystemExit('Envie somente o projeto V006, ZIP ou arquivos extraidos.')
+          project = projects[0].resolve()
+          print('Projeto:', project)
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write(f'PROJECT_DIR={project}\n')
+          PY
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Preparar SDK Android
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "platform-tools"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Testar regras financeiras e dialogo
+        run: |
+          cd "$PROJECT_DIR"
+          node tests/core.test.js
+          node tests/dialog.test.js
+          node tests/payments.test.js
+
+      - name: Preparar assinatura opcional
+        env:
+          KEY_B64: ${{ secrets.CC_KEYSTORE_BASE64 }}
+          KEY_PASS: ${{ secrets.CC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ] && [ -n "$KEY_PASS" ]; then
+            printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/contacerta.jks"
+            echo "CC_KEYSTORE=$RUNNER_TEMP/contacerta.jks" >> "$GITHUB_ENV"
+            echo "CC_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          elif [ -n "$KEY_B64" ] || [ -n "$KEY_PASS" ]; then
+            echo 'Configure os dois secrets de assinatura.'
+            exit 1
+          else
+            echo 'Usando assinatura de teste.'
+          fi
+
+      - name: Compilar APK
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verificar APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$APK"
+          cp "$APK" Conta_Certa_IA_Android_V006.apk
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Conta_Certa_IA_Android_V006
+          path: Conta_Certa_IA_Android_V006.apk
+          if-no-files-found: error
